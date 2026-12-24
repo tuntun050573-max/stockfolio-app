@@ -77,14 +77,14 @@ nav button{background:rgba(255,253,249,.92);color:var(--tx);border:1px solid var
 .two{grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:14px}.two .card{margin:0}
 .flow{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}.flow div{flex:1;min-width:130px;display:flex;gap:10px;align-items:center;perspective:300px;font-size:12px;color:var(--mu)}
 .flow strong{display:block;font-size:15px;color:var(--tx)}
-.coin{flex:none;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff3c4,#e2b45a 45%,#8a5a1a);display:grid;place-items:center;color:#4a2c0f;font-weight:800;animation:coin 3.2s linear infinite;box-shadow:0 4px 10px rgba(138,90,26,.5)}
+.coin{flex:none;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff3c4,#e2b45a 45%,#8a5a1a);display:grid;place-items:center;color:#4a2c0f;font-weight:800;animation:coin 12s ease-in-out infinite;box-shadow:0 4px 10px rgba(138,90,26,.5)}
 @keyframes coin{to{transform:rotateY(360deg)}}
 .ln{fill:none;stroke:#c8922e;stroke-width:3;stroke-dasharray:1;stroke-dashoffset:1;animation:draw 2s ease-out forwards;filter:drop-shadow(0 0 5px rgba(226,180,90,.9))}
 @keyframes draw{to{stroke-dashoffset:0}}
 .stage3{position:relative;height:270px;margin:auto;perspective:900px}
-.world{position:absolute;top:150px;left:50%;height:54px;transform-style:preserve-3d;animation:spin 20s linear infinite}
-.stage3:hover .world{animation-play-state:paused}
-@keyframes spin{from{transform:rotateX(58deg) rotateZ(-35deg) scale(var(--s))}to{transform:rotateX(58deg) rotateZ(325deg) scale(var(--s))}}
+.world{position:absolute;top:150px;left:50%;height:54px;transform-style:preserve-3d;transform:rotateX(58deg) rotateZ(var(--rz,-35deg)) scale(var(--s));transition:transform .25s ease-out}
+.rot{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mu);margin-top:6px}
+.rot input{flex:1;padding:0;border:0;background:transparent}
 .floor{position:absolute;inset:-22px;background:rgba(200,146,46,.16);border:1px solid rgba(200,146,46,.55);transform:translateZ(-1px)}
 .bar3{position:absolute;top:10px;width:34px;height:34px;transform-style:preserve-3d;transition:--h 1.4s cubic-bezier(.2,.9,.2,1)}
 .bar3 b{position:absolute;background:var(--c)}
@@ -113,7 +113,7 @@ nav button{background:rgba(255,253,249,.92);color:var(--tx);border:1px solid var
 
   <div class="grid two">
     <div class="card tilt"><h2>Biến động tài sản của khách hàng</h2><div class="flow" id="flow"></div><div id="chart"></div><div class="legend"><span><b style="background:#c8922e"></b>Giá trị danh mục</span><span><b style="background:#7a4a14"></b>Vốn đầu tư</span></div><p class="sub" style="font-size:12px;margin:6px 0 0">Giá trị tính theo giá của giao dịch gần nhất từng mã, điểm cuối theo giá hiện tại.</p></div>
-    <div class="card"><h2>Tài sản 3D (cột cao theo giá trị, rê chuột để dừng xoay)</h2><div id="scene"></div></div>
+    <div class="card"><h2>Tài sản 3D (cột cao theo giá trị, kéo thanh để xoay góc nhìn)</h2><div id="scene"></div></div>
   </div>
   <div class="card"><h2>Cơ cấu danh mục theo tỷ trọng</h2><div id="stack" class="stack"></div><div id="legend" class="legend"></div></div>
 
@@ -148,6 +148,7 @@ nav button{background:rgba(255,253,249,.92);color:var(--tx);border:1px solid var
         <label>Mã tài sản<input id="gMa" required list="dsMa" placeholder="VD: FPT"></label>
         <label>Số lượng<input id="gSl" type="number" step="any" min="0" required></label>
         <label>Giá (VND)<input id="gGia" type="number" step="any" min="0" required></label>
+        <label>Ngày giao dịch<input id="gNgay" type="date" required></label>
         <button>Ghi nhận giao dịch</button>
       </form></div>
     <div class="card"><h2>Cập nhật giá hiện tại</h2>
@@ -283,21 +284,36 @@ $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) { cur = 
 $("sapTheo").onchange = $("sapThuTu").onchange = $("kTc").onchange = $("kLoai").onchange = $("kTop").oninput = render;
 $("nguong").onchange = () => { const v = parseFloat($("nguong").value); if (v > 0 && v < 100) { S.kh[cur].nguong = v / 100; luu(); } render(); };
 
+const homNay = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const datNgay = () => { $("gNgay").max = homNay(); $("gNgay").value = homNay(); };
+datNgay();
+// Duyệt lịch sử theo thứ tự thời gian: không được bán quá số lượng đang có tại ngày bán
+function kiemTraLs(ls) {
+  const sl = {};
+  for (const g of ls) {
+    const c = sl[g.ma] || 0;
+    if (g.loai === "MUA") sl[g.ma] = c + g.sl;
+    else {
+      if (g.sl > c + 1e-9) throw new Error("Đến ngày " + ngay(g.ngay) + " khách hàng " + (c > 0 ? "chỉ còn " + NS.format(c) : "chưa sở hữu") + " " + g.ma + ", không đủ để bán " + NS.format(g.sl) + ".");
+      sl[g.ma] = c - g.sl;
+    }
+  }
+}
 $("fGD").onsubmit = e => {
   e.preventDefault();
-  const loai = $("gLoai").value, ma = $("gMa").value.trim().toUpperCase(), sl = parseFloat($("gSl").value), gia = parseFloat($("gGia").value);
+  const loai = $("gLoai").value, ma = $("gMa").value.trim().toUpperCase(), sl = parseFloat($("gSl").value), gia = parseFloat($("gGia").value), nt = $("gNgay").value;
   if (chay(() => {
     if (!ma) throw new Error("Mã tài sản không được để trống.");
     if (!(sl > 0 && gia > 0)) throw new Error("Số lượng và giá phải lớn hơn 0.");
-    const k = S.kh[cur];
-    if (loai === "BAN") {
-      const t = tinh(k).ts[ma];
-      if (!t) throw new Error("Khách hàng không sở hữu " + ma + ".");
-      if (sl > t.sl + 1e-9) throw new Error("Chỉ còn " + NS.format(t.sl) + " " + ma + ", không đủ để bán.");
-    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nt)) throw new Error("Vui lòng chọn ngày giao dịch.");
+    if (nt > homNay()) throw new Error("Ngày giao dịch không được ở tương lai.");
+    const k = S.kh[cur], g = {id: k.ma + "-" + String(k.ls.length + 1).padStart(3, "0"), ngay: nt, ma, loai, sl, gia};
+    let i = k.ls.length; while (i > 0 && k.ls[i - 1].ngay > nt) i--;   // chèn đúng vị trí theo ngày
+    const moi = k.ls.slice(); moi.splice(i, 0, g);
+    kiemTraLs(moi);
     if (!S.gia[ma]) S.gia[ma] = {ten: ma, loai: "", gia};
-    k.ls.push({id: k.ma + "-" + String(k.ls.length + 1).padStart(3, "0"), ngay: iso(new Date()), ma, loai, sl, gia});
-  }, "Đã ghi nhận giao dịch " + (loai === "MUA" ? "mua" : "bán") + ".")) e.target.reset();
+    k.ls = moi;
+  }, "Đã ghi nhận giao dịch " + (loai === "MUA" ? "mua" : "bán") + " ngày " + ngay(nt) + ".")) { e.target.reset(); datNgay(); }
 };
 $("fGia").onsubmit = e => {
   e.preventDefault();
@@ -328,6 +344,7 @@ $("reset").onclick = () => {
 
 // ===== Giao diện nâng cấp: biểu đồ biến động, cột 3D, băng giá =====
 const rut = n => Math.abs(n) >= 1e9 ? (n / 1e9).toFixed(2) + " tỷ" : (n / 1e6).toFixed(0) + " tr";
+let rz = -35;
 const MAU3 = ["#c8922e", "#8a5a1a", "#e2b45a", "#0d9488", "#1e3a8a", "#b45309", "#7c3aed", "#dc2626"];
 function lichSu(k, p) {
   const h = {}, gl = {}, pts = [];
@@ -355,8 +372,10 @@ function veMoi(k, p) {
     <circle r="6" fill="#fff" stroke="#e2b45a" stroke-width="3"><animateMotion dur="7s" repeatCount="indefinite" path="${dg}"/></circle></svg>` : `<p class="empty">Chưa có giao dịch để vẽ biểu đồ.</p>`;
 
   const rows = mergeSort(p.rows, r => r.gt, true), mx = Math.max(1, ...rows.map(r => r.gt)), w = Math.max(1, rows.length) * 54;
-  $("scene").innerHTML = `<div class="stage3" style="--s:${Math.min(1, 300 / w).toFixed(2)}"><div class="world" style="width:${w}px;margin-left:${-w / 2}px"><div class="floor"></div>${rows.map((r, i) => `<div class="bar3" data-h="${(r.gt / mx * 150 + 8).toFixed(0)}" style="left:${i * 54 + 10}px;--c:${MAU3[i % 8]}"><b class="t"></b><b class="f"></b><b class="r"></b></div>`).join("")}</div></div>
-    <div class="legend">${rows.map((r, i) => `<span><b style="background:${MAU3[i % 8]}"></b>${esc(r.ma)} ${rut(r.gt)}</span>`).join("")}</div>`;
+  $("scene").innerHTML = `<div class="stage3" style="--s:${Math.min(1, 300 / w).toFixed(2)};--rz:${rz}deg"><div class="world" style="width:${w}px;margin-left:${-w / 2}px"><div class="floor"></div>${rows.map((r, i) => `<div class="bar3" data-h="${(r.gt / mx * 150 + 8).toFixed(0)}" style="left:${i * 54 + 10}px;--c:${MAU3[i % 8]}"><b class="t"></b><b class="f"></b><b class="r"></b></div>`).join("")}</div></div>
+    <div class="legend">${rows.map((r, i) => `<span><b style="background:${MAU3[i % 8]}"></b>${esc(r.ma)} ${rut(r.gt)}</span>`).join("")}</div>
+    <label class="rot">Xoay góc nhìn<input id="xoay" type="range" min="-180" max="180" step="1" value="${rz}"></label>`;
+  $("xoay").oninput = e => { rz = +e.target.value; document.querySelector(".stage3").style.setProperty("--rz", rz + "deg"); };
   requestAnimationFrame(() => requestAnimationFrame(() => document.querySelectorAll(".bar3").forEach(b => b.style.setProperty("--h", b.dataset.h + "px"))));
 
   const held = new Map(p.rows.map(r => [r.ma, r])), it = Object.entries(S.gia).map(([m, f]) => { const r = held.get(m);
@@ -368,7 +387,7 @@ if (!matchMedia("(prefers-reduced-motion:reduce)").matches) document.addEventLis
   document.querySelectorAll(".tilt.on").forEach(x => { if (x !== c) { x.style.transform = ""; x.classList.remove("on"); } });
   if (!c || e.pointerType === "touch") return;
   const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
-  c.classList.add("on"); c.style.transform = `perspective(900px) rotateY(${x * 8}deg) rotateX(${-y * 8}deg)`;
+  c.classList.add("on"); c.style.transform = `perspective(900px) rotateY(${x * 2}deg) rotateX(${-y * 2}deg)`;
 });
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {

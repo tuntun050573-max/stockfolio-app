@@ -49,7 +49,6 @@ tr.hot td{background:var(--hl)}
 .stack{display:flex;height:18px;border-radius:9px;overflow:hidden;background:var(--bd)}.stack i{display:block;height:100%}
 .legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:13px;color:var(--mu)}.legend b{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
 .empty{color:var(--mu);padding:12px 0;text-align:left}
-
 :root[data-theme="light"]{--bg:#f6f0e4;--sf:#fffdf9;--tx:#2a1a0e;--mu:#7a6a58;--bd:#e6dccb;--ac:#8a5a1a;--act:#fff;--pos:#0c8a4d;--neg:#c9302c;--okbg:#e3f5ea;--erbg:#fde8e7;--gold:linear-gradient(90deg,#3b2410,#b9852b 55%,#e2b45a);color-scheme:light}
 @property --h{syntax:'<length>';inherits:true;initial-value:0px}
 html{background:#1c1008}
@@ -101,6 +100,7 @@ nav button{background:rgba(255,253,249,.92);color:var(--tx);border:1px solid var
     <div><div class="brand">STOCKFOLIO <span>Wealth Advisory</span></div><h1>Quản lý danh mục đầu tư</h1>
       <p class="sub">Dữ liệu lấy từ file Excel <b>Du_lieu_khach_hang_danh_muc.xlsx</b> (3 khách hàng mô phỏng)</p></div>
     <div class="row">
+      <button class="ghost" id="themKH" type="button">+ Thêm khách hàng</button>
       <label class="btn ghost">Nạp file Excel khác<input id="file" type="file" accept=".xlsx" hidden></label>
       <button class="ghost" id="reset" type="button">Về dữ liệu Excel gốc</button>
     </div>
@@ -193,21 +193,59 @@ function topK(ds, k, key, lonNhat) {
 }
 
 // Dựng danh mục từ lịch sử: list lịch sử -> dict tài sản theo mã
-function tinh(k) {
-  const ts = {}; let daChot = 0;
-  for (const g of k.ls) {
+function tinh(k, strict = false, bangGia = S.gia) {
+  const ts = {};
+  const canhBaoLS = [];
+  let daChot = 0;
+
+  // Sắp xếp ổn định theo ngày giao dịch
+  const ds = k.ls.slice().sort((a, b) => (a.ngay > b.ngay) - (a.ngay < b.ngay));
+
+  for (const g of ds) {
     const t = ts[g.ma];
+    const ngayStr = g.ngay ? g.ngay.split("-").reverse().join("/") : "không rõ ngày";
+
     if (g.loai === "MUA") {
-      if (t) { const n = t.sl + g.sl; t.tb = (t.sl * t.tb + g.sl * g.gia) / n; t.sl = n; } else ts[g.ma] = {sl: g.sl, tb: g.gia};
-    } else if (t) { daChot += (g.gia - t.tb) * g.sl; t.sl = Math.round((t.sl - g.sl) * 1e8) / 1e8; if (t.sl <= 0) delete ts[g.ma]; }
+      if (t) {
+        const n = Math.round((t.sl + g.sl) * 1e8) / 1e8;
+        t.tb = (t.sl * t.tb + g.sl * g.gia) / n;
+        t.sl = n;
+      } else {
+        ts[g.ma] = { sl: g.sl, tb: g.gia };
+      }
+    } else if (!t || g.sl > t.sl + 1e-9) {
+      const msg = `Ngày ${ngayStr}: ${t ? "không đủ số lượng " : "chưa sở hữu "}${g.ma} để bán.`;
+      if (strict) throw new Error(msg);
+      canhBaoLS.push(msg);
+    } else {
+      daChot += (g.gia - t.tb) * g.sl;
+      t.sl = Math.round((t.sl - g.sl) * 1e8) / 1e8;
+      if (t.sl <= 0) delete ts[g.ma];
+    }
   }
+
   const rows = Object.entries(ts).map(([ma, t]) => {
-    const f = S.gia[ma] || {ten: ma, gia: t.tb}, von = t.sl * t.tb, gt = t.sl * f.gia;
-    return {ma, ten: f.ten, sl: t.sl, tb: t.tb, gia: f.gia, von, gt, ll: gt - von, ts: von ? (gt - von) / von : 0};
+    const f = bangGia[ma] || { ten: ma, gia: t.tb };
+    const von = t.sl * t.tb;
+    const gt = t.sl * f.gia;
+    return {
+      ma,
+      ten: f.ten,
+      sl: t.sl,
+      tb: t.tb,
+      gia: f.gia,
+      von,
+      gt,
+      ll: gt - von,
+      ts: von ? (gt - von) / von : 0
+    };
   });
-  const tong = rows.reduce((s, r) => s + r.gt, 0), von = rows.reduce((s, r) => s + r.von, 0);
+
+  const tong = rows.reduce((s, r) => s + r.gt, 0);
+  const von = rows.reduce((s, r) => s + r.von, 0);
   rows.forEach(r => r.tt = tong ? r.gt / tong : 0);
-  return {ts, rows, tong, von, daChot};
+
+  return { ts, rows, tong, von, daChot, canhBaoLS };
 }
 
 // Đọc file Excel đúng cấu trúc của file mẫu: sheet GiaThiTruong và các sheet KH...
@@ -234,6 +272,8 @@ const NF = new Intl.NumberFormat("vi-VN", {maximumFractionDigits: 0}), NS = new 
 const fmt = n => NF.format(Math.round(n)), pct = n => (n >= 0 ? "+" : "") + (n * 100).toFixed(2) + "%", cls = n => n > 0 ? "pos" : n < 0 ? "neg" : "";
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const ngay = s => s ? s.split("-").reverse().join("/") : "";
+const homNay = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const theoNgay = ls => ls.slice().sort((a, b) => (a.ngay > b.ngay) - (a.ngay < b.ngay));
 const KEY = "dm-excel-v1";
 let S = JSON.parse(JSON.stringify(GOC)), cur = 0;   // S.gia: dict mã -> giá; S.kh[i].ls: list giao dịch
 try { const d = JSON.parse(localStorage.getItem(KEY) || "null"); if (d && d.gia && Array.isArray(d.kh) && d.kh.length) S = d; } catch (e) {}
@@ -243,13 +283,19 @@ function thongBao(t, loi) { const m = $("msg"); m.textContent = t; m.className =
 
 function render() {
   if (cur >= S.kh.length) cur = 0;
-  const k = S.kh[cur], p = tinh(k), ll = p.tong - p.von;
+  const k = S.kh[cur], p = tinh(k, false, S.gia), ll = p.tong - p.von;
   $("tabs").innerHTML = S.kh.map((x, i) => `<button type="button" data-i="${i}" class="${i === cur ? "on" : ""}">${esc(x.ma)}<small>${esc(x.ten)} · ${esc(x.rr)}</small></button>`).join("");
   $("stats").innerHTML = [["Tổng vốn đầu tư", fmt(p.von), "", ""], ["Tổng giá trị hiện tại", fmt(p.tong), "", ""],
     ["Lãi/lỗ chưa chốt", fmt(ll), cls(ll), pct(p.von ? ll / p.von : 0) + " tỷ suất sinh lời"], ["Lãi/lỗ đã chốt", fmt(p.daChot), cls(p.daChot), ""]]
     .map(([l, v, c, s]) => `<div class="card stat tilt" style="margin:0"><div class="l">${l}</div><div class="v ${c}">${v}</div><div class="s ${c}">${s}</div></div>`).join("");
-  $("warns").innerHTML = p.rows.filter(r => r.tt > k.nguong).map(r =>
-    `<div class="warn">⚠️ ${esc(r.ma)} chiếm ${(r.tt * 100).toFixed(1)}% danh mục, vượt ngưỡng ${Math.round(k.nguong * 100)}%. Cân nhắc đa dạng hoá.</div>`).join("");
+
+  const canhBaoTyTrong = p.rows
+    .filter(r => r.tt > k.nguong)
+    .map(r => `<div class="warn">⚠️ ${esc(r.ma)} chiếm ${(r.tt * 100).toFixed(1)}% danh mục, vượt ngưỡng ${Math.round(k.nguong * 100)}%. Cân nhắc đa dạng hoá.</div>`);
+  const canhBaoLichSu = p.canhBaoLS
+    .map(m => `<div class="warn">⚠️ Lịch sử có giao dịch bị bỏ qua — ${esc(m)}</div>`);
+  $("warns").innerHTML = canhBaoTyTrong.concat(canhBaoLichSu).join("");
+
   const byTT = mergeSort(p.rows, r => r.tt, true), mau = i => `hsl(${(i * 57 + 215) % 360} 55% 50%)`;
   $("stack").innerHTML = byTT.map((r, i) => `<i style="width:${(r.tt * 100).toFixed(2)}%;background:${mau(i)}" title="${esc(r.ma)} ${(r.tt * 100).toFixed(1)}%"></i>`).join("");
   $("legend").innerHTML = byTT.map((r, i) => `<span><b style="background:${mau(i)}"></b>${esc(r.ma)} ${(r.tt * 100).toFixed(1)}%</span>`).join("");
@@ -268,7 +314,7 @@ function render() {
 
   $("ls").innerHTML = k.ls.length
     ? `<tr><th>Mã GD</th><th>Ngày</th><th>Mã TS</th><th>Loại</th><th>Số lượng</th><th>Giá</th><th>Thành tiền</th></tr>` +
-      k.ls.slice().reverse().map(g => `<tr><td>${esc(g.id)}</td><td>${ngay(g.ngay)}</td><td><b>${esc(g.ma)}</b></td><td>${g.loai === "MUA" ? "Mua" : "Bán"}</td><td>${NS.format(g.sl)}</td><td>${fmt(g.gia)}</td><td>${fmt(g.sl * g.gia)}</td></tr>`).join("")
+      theoNgay(k.ls).reverse().map(g => `<tr><td>${esc(g.id)}</td><td>${ngay(g.ngay)}</td><td><b>${esc(g.ma)}</b></td><td>${g.loai === "MUA" ? "Mua" : "Bán"}</td><td>${NS.format(g.sl)}</td><td>${fmt(g.gia)}</td><td>${fmt(g.sl * g.gia)}</td></tr>`).join("")
     : `<tr><td class="empty">Chưa có giao dịch.</td></tr>`;
   $("dsMa").innerHTML = Object.keys(S.gia).map(m => `<option value="${esc(m)}">`).join("");
   $("nguong").value = Math.round(k.nguong * 100);
@@ -284,36 +330,25 @@ $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) { cur = 
 $("sapTheo").onchange = $("sapThuTu").onchange = $("kTc").onchange = $("kLoai").onchange = $("kTop").oninput = render;
 $("nguong").onchange = () => { const v = parseFloat($("nguong").value); if (v > 0 && v < 100) { S.kh[cur].nguong = v / 100; luu(); } render(); };
 
-const homNay = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const datNgay = () => { $("gNgay").max = homNay(); $("gNgay").value = homNay(); };
 datNgay();
-// Duyệt lịch sử theo thứ tự thời gian: không được bán quá số lượng đang có tại ngày bán
-function kiemTraLs(ls) {
-  const sl = {};
-  for (const g of ls) {
-    const c = sl[g.ma] || 0;
-    if (g.loai === "MUA") sl[g.ma] = c + g.sl;
-    else {
-      if (g.sl > c + 1e-9) throw new Error("Đến ngày " + ngay(g.ngay) + " khách hàng " + (c > 0 ? "chỉ còn " + NS.format(c) : "chưa sở hữu") + " " + g.ma + ", không đủ để bán " + NS.format(g.sl) + ".");
-      sl[g.ma] = c - g.sl;
-    }
-  }
-}
 $("fGD").onsubmit = e => {
   e.preventDefault();
-  const loai = $("gLoai").value, ma = $("gMa").value.trim().toUpperCase(), sl = parseFloat($("gSl").value), gia = parseFloat($("gGia").value), nt = $("gNgay").value;
+  const loai = $("gLoai").value, ma = $("gMa").value.trim().toUpperCase(), sl = parseFloat($("gSl").value), gia = parseFloat($("gGia").value), ng = $("gNgay").value;
   if (chay(() => {
     if (!ma) throw new Error("Mã tài sản không được để trống.");
     if (!(sl > 0 && gia > 0)) throw new Error("Số lượng và giá phải lớn hơn 0.");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(nt)) throw new Error("Vui lòng chọn ngày giao dịch.");
-    if (nt > homNay()) throw new Error("Ngày giao dịch không được ở tương lai.");
-    const k = S.kh[cur], g = {id: k.ma + "-" + String(k.ls.length + 1).padStart(3, "0"), ngay: nt, ma, loai, sl, gia};
-    let i = k.ls.length; while (i > 0 && k.ls[i - 1].ngay > nt) i--;   // chèn đúng vị trí theo ngày
-    const moi = k.ls.slice(); moi.splice(i, 0, g);
-    kiemTraLs(moi);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ng)) throw new Error("Vui lòng chọn ngày giao dịch.");
+    if (ng > homNay()) throw new Error("Ngày giao dịch không được ở tương lai.");
+    const k = S.kh[cur];
+    const gd = {id: k.ma + "-" + String(k.ls.length + 1).padStart(3, "0"), ngay: ng, ma, loai, sl, gia};
+    // Lệnh mới không được làm phát sinh thêm giao dịch không hợp lệ (lỗi có sẵn trong dữ liệu cũ không chặn lệnh mới)
+    const cu = tinh(k).canhBaoLS, sau = tinh({ls: k.ls.concat([gd])}).canhBaoLS;
+    if (sau.length > cu.length) throw new Error(sau.find(m => !cu.includes(m)) || sau[sau.length - 1]);
     if (!S.gia[ma]) S.gia[ma] = {ten: ma, loai: "", gia};
-    k.ls = moi;
-  }, "Đã ghi nhận giao dịch " + (loai === "MUA" ? "mua" : "bán") + " ngày " + ngay(nt) + ".")) { e.target.reset(); datNgay(); }
+    k.ls.push(gd);
+    k.ls.sort((a, b) => (a.ngay > b.ngay) - (a.ngay < b.ngay));   // list lịch sử luôn xếp theo ngày
+  }, "Đã ghi nhận giao dịch " + (loai === "MUA" ? "mua" : "bán") + " ngày " + ngay(ng) + ".")) { e.target.reset(); datNgay(); }
 };
 $("fGia").onsubmit = e => {
   e.preventDefault();
@@ -323,6 +358,25 @@ $("fGia").onsubmit = e => {
     if (!(gia > 0)) throw new Error("Giá phải lớn hơn 0.");
     S.gia[ma].gia = gia;
   }, "Đã cập nhật giá " + ma + ".")) e.target.reset();
+};
+
+$("themKH").onclick = () => {
+  const ten = prompt("Nhập họ tên khách hàng mới:");
+  if (!ten || !ten.trim()) return;
+
+  const rr = prompt("Khẩu vị rủi ro (Thận trọng / Cân bằng / Tăng trưởng):", "Cân bằng") || "Cân bằng";
+  const nguongStr = prompt("Ngưỡng cảnh báo tỷ trọng (%, từ 1 đến 99):", "40");
+  const nguongVal = parseFloat(nguongStr);
+  const nguong = (nguongVal > 0 && nguongVal < 100) ? nguongVal / 100 : 0.4;
+
+  const stt = S.kh.length + 1;
+  const ma = "KH" + String(stt).padStart(3, "0");
+
+  S.kh.push({ ma, ten: ten.trim(), rr: rr.trim(), nguong, ls: [] });
+  cur = S.kh.length - 1;
+  luu();
+  thongBao(`Đã thêm hồ sơ ${ma} – ${ten.trim()}.`);
+  render();
 };
 
 $("file").onchange = async e => {
@@ -341,14 +395,23 @@ $("reset").onclick = () => {
   cho = false; $("reset").textContent = "Về dữ liệu Excel gốc";
   S = JSON.parse(JSON.stringify(GOC)); cur = 0; luu(); thongBao("Đã khôi phục dữ liệu gốc từ file Excel."); render();
 };
-
-// ===== Giao diện nâng cấp: biểu đồ biến động, cột 3D, băng giá =====
+// ===== Biểu đồ biến động, cột 3D, băng giá =====
 const rut = n => Math.abs(n) >= 1e9 ? (n / 1e9).toFixed(2) + " tỷ" : (n / 1e6).toFixed(0) + " tr";
 let rz = -35;
 const MAU3 = ["#c8922e", "#8a5a1a", "#e2b45a", "#0d9488", "#1e3a8a", "#b45309", "#7c3aed", "#dc2626"];
-function lichSu(k, p) {
+// Các giao dịch hợp lệ theo thứ tự ngày (bỏ lệnh bán không đủ hàng, giống hàm tinh)
+function hopLe(ls) {
+  const sl = {};
+  return theoNgay(ls).filter(g => {
+    const c = sl[g.ma] || 0;
+    if (g.loai !== "MUA" && g.sl > c + 1e-9) return false;
+    sl[g.ma] = Math.round((g.loai === "MUA" ? c + g.sl : c - g.sl) * 1e8) / 1e8;
+    return true;
+  });
+}
+function lichSu(ls, p) {
   const h = {}, gl = {}, pts = [];
-  for (const g of k.ls) {
+  for (const g of ls) {
     gl[g.ma] = g.gia; const t = h[g.ma] || (h[g.ma] = {sl: 0, tb: 0});
     if (g.loai === "MUA") { const n = t.sl + g.sl; t.tb = (t.sl * t.tb + g.sl * g.gia) / n; t.sl = n; } else t.sl = Math.max(0, t.sl - g.sl);
     let gt = 0, v = 0; for (const m in h) { gt += h[m].sl * gl[m]; v += h[m].sl * h[m].tb; }
@@ -357,12 +420,13 @@ function lichSu(k, p) {
   pts.push({n: "Hiện tại", gt: p.tong, v: p.von}); return pts;
 }
 function veMoi(k, p) {
-  const mua = k.ls.filter(g => g.loai === "MUA").reduce((s, g) => s + g.sl * g.gia, 0), ban = k.ls.filter(g => g.loai === "BAN").reduce((s, g) => s + g.sl * g.gia, 0);
+  const ls = hopLe(k.ls);
+  const mua = ls.filter(g => g.loai === "MUA").reduce((s, g) => s + g.sl * g.gia, 0), ban = ls.filter(g => g.loai === "BAN").reduce((s, g) => s + g.sl * g.gia, 0);
   $("flow").innerHTML = [["Tiền mua vào", mua], ["Tiền bán ra", ban], ["Dòng tiền ròng", ban - mua]].map(([l, v]) => `<div><span class="coin">₫</span><span>${l}<strong class="${cls(v)}">${rut(v)}</strong></span></div>`).join("");
-  const pts = lichSu(k, p), n = pts.length, W = 640, H = 250, L = 56, R = 16, T = 16, B = 34, hi = Math.max(1, ...pts.flatMap(x => [x.gt, x.v])) * 1.08;
+  const pts = lichSu(ls, p), n = pts.length, W = 640, H = 250, L = 56, R = 16, T = 16, B = 34, hi = Math.max(1, ...pts.flatMap(x => [x.gt, x.v])) * 1.08;
   const X = i => L + (n > 1 ? i * (W - L - R) / (n - 1) : 0), Y = v => T + (1 - v / hi) * (H - T - B);
   const d = f => pts.map((x, i) => (i ? "L" : "M") + X(i).toFixed(1) + "," + Y(f(x)).toFixed(1)).join(" "), dg = d(x => x.gt), st = Math.ceil(n / 6);
-  $("chart").innerHTML = k.ls.length ? `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ biến động tài sản">
+  $("chart").innerHTML = ls.length ? `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ biến động tài sản">
     <defs><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2b45a" stop-opacity=".55"/><stop offset="1" stop-color="#e2b45a" stop-opacity="0"/></linearGradient></defs>
     ${[0, .25, .5, .75, 1].map(t => `<line x1="${L}" x2="${W - R}" y1="${Y(hi * t)}" y2="${Y(hi * t)}" stroke="#e6dccb"/><text x="${L - 6}" y="${Y(hi * t) + 4}" text-anchor="end" font-size="11" fill="#7a6a58">${rut(hi * t)}</text>`).join("")}
     <path d="${dg} L${X(n - 1)},${H - B} L${X(0)},${H - B}Z" fill="url(#ar)"/>
